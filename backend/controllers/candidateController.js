@@ -8,9 +8,8 @@ const getCandidates = async (req, res) => {
     try {
         const { boothId } = req.user;
         
-        // Fetch candidates assigned to the voter's specific booth (or global candidates with no booth set)
-        const filter = boothId ? { $or: [{ boothId }, { boothId: null }] } : {};
-        const candidates = await Candidate.find(filter)
+        // Statewide election: all voters across all Bangalore booths vote for the same candidates
+        const candidates = await Candidate.find({})
             .populate('boothId', 'location')
             .lean();
 

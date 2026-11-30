@@ -1,7 +1,9 @@
 const User = require('../models/User');
 const Candidate = require('../models/Candidate');
+const Booth = require('../models/Booth');
 const { castVoteOnChain, hasVotedOnChain, isElectionOpen } = require('../utils/blockchainService');
 const { logAction } = require('../middleware/auditLogger');
+const { sendVoteReceiptEmail } = require('../utils/sendEmail');
 
 /**
  * Cast a vote for a candidate
@@ -52,6 +54,13 @@ const castVote = async (req, res) => {
         user.hasVoted = true;
         user.txHash = txHash;
         await user.save();
+
+        // 6b. Send Official Digital Vote Receipt with PDF attachment (runs asynchronously)
+        Booth.findById(user.boothId).then(booth => {
+            sendVoteReceiptEmail(user, booth, txHash).catch(err => {
+                console.error('Async receipt email failed:', err.message);
+            });
+        }).catch(err => console.error('Failed to fetch booth for receipt:', err.message));
 
         // 7. Log and Notify (Anonymize audit log for ballot secrecy)
         const crypto = require('crypto');
