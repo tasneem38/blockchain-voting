@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { setAuthContext } from '../services/api';
 
 const AuthContext = createContext(null);
 
@@ -12,25 +12,29 @@ export function AuthProvider({ children }) {
     isAuthenticated: false,
   });
 
-  const login = useCallback((token, userData) => {
-    setAuthState({
-      token,
-      voterId: userData.voterId || null,
-      boothId: userData.boothId || null,
-      role: userData.role || 'VOTER',
-      isAuthenticated: true,
-    });
-  }, []);
-
   const logout = useCallback(() => {
-    setAuthState({
+    const emptyState = {
       token: null,
       voterId: null,
       boothId: null,
       role: null,
       isAuthenticated: false,
-    });
+    };
+    setAuthContext({ ...emptyState, logout: () => {} });
+    setAuthState(emptyState);
   }, []);
+
+  const login = useCallback((token, userData) => {
+    const nextState = {
+      token,
+      voterId: userData.voterId || null,
+      boothId: userData.boothId || null,
+      role: userData.role || 'VOTER',
+      isAuthenticated: true,
+    };
+    setAuthContext({ ...nextState, logout });
+    setAuthState(nextState);
+  }, [logout]);
 
   const setPendingVoterId = useCallback((voterId) => {
     setAuthState(prev => ({ ...prev, voterId }));

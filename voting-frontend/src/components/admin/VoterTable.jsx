@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Trash2, Search, ChevronUp, ChevronDown, RotateCcw, Lock } from 'lucide-react';
+import { Trash2, Search, ChevronUp, ChevronDown, Unlock, Lock } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../services/api';
 import LoadingSpinner from '../shared/LoadingSpinner';
@@ -42,15 +42,15 @@ export default function VoterTable({ voters, loading, onRefresh }) {
     }
   };
 
-  const handleReset = async (id) => {
-    if (!confirm('Reset voting status and unlock this voter?')) return;
+  const handleUnlock = async (id) => {
+    if (!confirm('Unlock this locked voter account?')) return;
     setResetting(id);
     try {
       await api.patch(`/admin/voters/${id}/reset`);
-      toast.success('Voter status & lockout reset');
+      toast.success('Voter account unlocked');
       onRefresh?.();
     } catch (err) {
-      toast.error('Failed to reset voter');
+      toast.error('Failed to unlock voter');
     } finally {
       setResetting(null);
     }
@@ -139,14 +139,16 @@ export default function VoterTable({ voters, loading, onRefresh }) {
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="flex items-center justify-end gap-2">
-                      <button
-                        onClick={() => handleReset(vId)}
-                        disabled={resetting === vId}
-                        title="Reset Voting Status / Unlock Account"
-                        className="p-1.5 rounded-lg text-amber-400 hover:bg-amber-500/10 transition-colors border border-amber-500/20"
-                      >
-                        {resetting === vId ? <LoadingSpinner size={14} /> : <RotateCcw className="w-4 h-4" />}
-                      </button>
+                      {v.isLocked && (
+                        <button
+                          onClick={() => handleUnlock(vId)}
+                          disabled={resetting === vId}
+                          title="Unlock Voter Account"
+                          className="p-1.5 rounded-lg text-amber-400 hover:bg-amber-500/10 transition-colors border border-amber-500/20 flex items-center gap-1 text-xs font-semibold px-2"
+                        >
+                          {resetting === vId ? <LoadingSpinner size={14} /> : <><Unlock className="w-3.5 h-3.5" /> Unlock</>}
+                        </button>
+                      )}
                       <button
                         onClick={() => handleDelete(vId)}
                         disabled={deleting === vId || v.hasVoted}

@@ -16,30 +16,44 @@ const castVote = async (req, res) => {
         return res.status(400).json({ success: false, message: 'Candidate ID is required' });
     }
 
+    let lockAcquired = false;
+
     try {
-        const user = await User.findById(userId);
-        if (!user) return res.status(404).json({ success: false, message: 'Voter not found' });
-
-        // 1. Check if already voted in DB
-        if (user.hasVoted) {
-            return res.status(403).json({ success: false, message: 'You have already voted' });
-        }
-
-        // 2. Check if election is active
+        // 1. Check if election is active
         const isOpen = await isElectionOpen();
         if (!isOpen) {
             return res.status(403).json({ success: false, message: 'Election is not open' });
         }
 
-        // 3. Validate candidate existence
+        // 2. Validate candidate existence
         const candidate = await Candidate.findOne({ candidateId: candidateId.toUpperCase() });
         if (!candidate) {
             return res.status(404).json({ success: false, message: 'Candidate not found' });
         }
 
+        // 3. Atomically acquire voting lock to prevent concurrent double-vote race conditions
+        const user = await User.findOneAndUpdate(
+            { _id: userId, hasVoted: false, votingInProgress: { $ne: true } },
+            { $set: { votingInProgress: true } },
+            { new: true }
+        );
+
+        if (!user) {
+            const existingUser = await User.findById(userId);
+            if (!existingUser) return res.status(404).json({ success: false, message: 'Voter not found' });
+            if (existingUser.hasVoted) {
+                return res.status(403).json({ success: false, message: 'You have already voted' });
+            }
+            return res.status(409).json({ success: false, message: 'Vote submission already in progress. Please wait.' });
+        }
+
+        lockAcquired = true;
+
         // 4. Double check blockchain for previous vote
         const alreadyVotedOnChain = await hasVotedOnChain(voterId || user.voterId);
         if (alreadyVotedOnChain) {
+            await User.findByIdAndUpdate(userId, { $set: { hasVoted: true, votingInProgress: false } });
+            lockAcquired = false;
             return res.status(403).json({ success: false, message: 'Already voted on blockchain' });
         }
 
@@ -50,10 +64,18 @@ const castVote = async (req, res) => {
             user.boothId.toString()
         );
 
-        // 6. Update local DB
+        // 6. Update local DB (persist vote flag + clear lock + anonymous candidate tally)
         user.hasVoted = true;
+        user.votingInProgress = false;
         user.txHash = txHash;
         await user.save();
+        lockAcquired = false;
+
+        const boothKey = user.boothId.toString();
+        await Candidate.findOneAndUpdate(
+            { candidateId: candidate.candidateId },
+            { $inc: { voteCount: 1, [`boothVotes.${boothKey}`]: 1 } }
+        );
 
         // 6b. Send Official Digital Vote Receipt with PDF attachment (runs asynchronously)
         Booth.findById(user.boothId).then(booth => {
@@ -86,6 +108,9 @@ const castVote = async (req, res) => {
         });
 
     } catch (err) {
+        if (lockAcquired) {
+            await User.findByIdAndUpdate(userId, { $set: { votingInProgress: false } }).catch(() => {});
+        }
         console.error('Vote Casting Error:', err.message);
         const crypto = require('crypto');
         const salt = process.env.VOTE_SALT || 'BlockVote2026SaltPepper';

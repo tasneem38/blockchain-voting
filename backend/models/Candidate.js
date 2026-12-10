@@ -37,6 +37,15 @@ const candidateSchema = new mongoose.Schema({
         ref: 'Booth',
         default: null,
     },
+    voteCount: {
+        type: Number,
+        default: 0,
+    },
+    boothVotes: {
+        type: Map,
+        of: Number,
+        default: {},
+    },
 
 }, { timestamps: true });
 

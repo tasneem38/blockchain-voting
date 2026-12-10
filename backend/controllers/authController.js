@@ -1,7 +1,7 @@
 const { validationResult } = require('express-validator');
 const User = require('../models/User');
 const Admin = require('../models/Admin');
-const { setOTP, getOTP, deleteOTP, incrementOTPAttempts, getOTPAttempts, blacklistToken } = require('../config/redis');
+const { setOTP, getOTP, deleteOTP, incrementOTPAttempts, getOTPAttempts, resetOTPAttempts, blacklistToken } = require('../config/redis');
 const generateOTP = require('../utils/generateOTP');
 const sendOTPEmail = require('../utils/sendEmail');
 const { generateToken } = require('../utils/generateJWT');
@@ -17,13 +17,14 @@ const login = async (req, res) => {
     }
 
     const { voterId, password } = req.body;
+    const normalizedId = (voterId || '').trim().toUpperCase();
 
     try {
-        let user = await User.findOne({ voterId: voterId.trim().toUpperCase() });
+        let user = await User.findOne({ voterId: normalizedId });
         let isAdmin = false;
 
         if (!user) {
-            user = await Admin.findOne({ adminId: voterId.trim().toUpperCase() });
+            user = await Admin.findOne({ adminId: normalizedId });
             if (!user) {
                 return res.status(401).json({ success: false, message: 'Invalid credentials' });
             }
@@ -50,27 +51,42 @@ const login = async (req, res) => {
             if (!isAdmin) {
                 await user.incrementLoginAttempts();
                 if (user.isLocked) {
-                    await logAction('ACCOUNT_LOCKED', voterId, 'VOTER', { success: false, ipAddress: req.ip });
+                    await logAction('ACCOUNT_LOCKED', normalizedId, 'VOTER', { success: false, ipAddress: req.ip });
                     return res.status(423).json({ success: false, message: 'Too many failed attempts. Account locked for 30 minutes.' });
                 }
             }
-            await logAction('LOGIN_FAILED', voterId, isAdmin ? 'ADMIN' : 'VOTER', { success: false, ipAddress: req.ip });
+            await logAction('LOGIN_FAILED', normalizedId, isAdmin ? 'ADMIN' : 'VOTER', { success: false, ipAddress: req.ip });
             return res.status(401).json({ success: false, message: 'Invalid credentials' });
+        }
+
+        // Prevent already-voted voters from proceeding to OTP phase
+        if (!isAdmin && user.hasVoted) {
+            await logAction('VOTE_REJECTED', normalizedId, 'VOTER', {
+                success: false,
+                ipAddress: req.ip,
+                errorMessage: 'Login blocked: Voter has already voted'
+            });
+            return res.status(403).json({
+                success: false,
+                alreadyVoted: true,
+                message: 'Voter has already voted. Cannot vote again.'
+            });
         }
 
         // Identity verified, generate OTP
         const otp = generateOTP();
-        await setOTP(voterId, otp, 300); // 5 min TTL
+        await resetOTPAttempts(normalizedId);
+        await setOTP(normalizedId, otp, 300); // 5 min TTL
 
         // Send OTP — admin/booth roles print to terminal only; real voter emails get delivered
         const userRole = isAdmin ? (user.role || 'ADMIN') : 'VOTER';
-        await sendOTPEmail(user.email, voterId, otp, userRole);
-        await logAction('OTP_SENT', voterId, userRole, { success: true, ipAddress: req.ip });
+        await sendOTPEmail(user.email, normalizedId, otp, userRole);
+        await logAction('OTP_SENT', normalizedId, userRole, { success: true, ipAddress: req.ip });
 
         return res.status(200).json({ 
             success: true, 
             message: 'OTP sent to registered email', 
-            voterId 
+            voterId: normalizedId 
         });
 
     } catch (err) {
@@ -84,36 +100,37 @@ const login = async (req, res) => {
  */
 const verifyOTP = async (req, res) => {
     const { voterId, otp } = req.body;
+    const normalizedId = (voterId || '').trim().toUpperCase();
 
-    if (!voterId || !otp) {
+    if (!normalizedId || !otp) {
         return res.status(400).json({ success: false, message: 'Voter ID and OTP are required' });
     }
 
     try {
-        let user = await User.findOne({ voterId: voterId.trim().toUpperCase() });
+        let user = await User.findOne({ voterId: normalizedId });
         let isAdmin = false;
 
         if (!user) {
-            user = await Admin.findOne({ adminId: voterId.trim().toUpperCase() });
+            user = await Admin.findOne({ adminId: normalizedId });
             if (!user) return res.status(404).json({ success: false, message: 'User not found' });
             isAdmin = true;
         }
 
         // Check attempts
-        const attempts = await getOTPAttempts(voterId);
+        const attempts = await getOTPAttempts(normalizedId);
         if (attempts >= 3) {
-            await deleteOTP(voterId);
+            await deleteOTP(normalizedId);
             return res.status(429).json({ success: false, message: 'Too many OTP attempts. Please login again.' });
         }
 
-        const storedOtp = await getOTP(voterId);
+        const storedOtp = await getOTP(normalizedId);
         if (!storedOtp) {
             return res.status(410).json({ success: false, message: 'OTP expired. Please login again.' });
         }
 
         if (otp !== storedOtp) {
-            const currentAttempts = await incrementOTPAttempts(voterId);
-            await logAction('OTP_FAILED', voterId, isAdmin ? 'ADMIN' : 'VOTER', { success: false, ipAddress: req.ip });
+            const currentAttempts = await incrementOTPAttempts(normalizedId);
+            await logAction('OTP_FAILED', normalizedId, isAdmin ? 'ADMIN' : 'VOTER', { success: false, ipAddress: req.ip });
             return res.status(401).json({ 
                 success: false, 
                 message: `Invalid OTP. ${3 - currentAttempts} attempts remaining.` 
@@ -125,12 +142,13 @@ const verifyOTP = async (req, res) => {
         }
 
         // Verification successful
-        await deleteOTP(voterId);
+        await deleteOTP(normalizedId);
+        await resetOTPAttempts(normalizedId);
         if (!isAdmin) {
             await user.resetLoginAttempts();
         }
 
-        await logAction('LOGIN_SUCCESS', voterId, isAdmin ? 'ADMIN' : 'VOTER', { success: true, ipAddress: req.ip });
+        await logAction('LOGIN_SUCCESS', normalizedId, isAdmin ? 'ADMIN' : 'VOTER', { success: true, ipAddress: req.ip });
 
         if (isAdmin) {
             const token = generateToken({ 
@@ -147,14 +165,14 @@ const verifyOTP = async (req, res) => {
         } else {
             const token = generateToken({ 
                 id: user._id, 
-                voterId, 
+                voterId: normalizedId, 
                 boothId: user.boothId 
             }, 'VOTER');
 
             return res.status(200).json({
                 success: true,
                 token,
-                voter: { voterId, boothId: user.boothId, hasVoted: user.hasVoted }
+                voter: { voterId: normalizedId, boothId: user.boothId, hasVoted: user.hasVoted }
             });
         }
 
@@ -187,18 +205,25 @@ const logout = async (req, res) => {
  */
 const resendOTP = async (req, res) => {
     const { voterId } = req.body;
+    const normalizedId = (voterId || '').trim().toUpperCase();
     try {
-        const user = await User.findOne({ voterId: voterId?.trim().toUpperCase() });
-        if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+        let user = await User.findOne({ voterId: normalizedId });
+        let isAdmin = false;
+        if (!user) {
+            user = await Admin.findOne({ adminId: normalizedId });
+            if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+            isAdmin = true;
+        }
 
-        await deleteOTP(voterId);
-        // Reset attempts for resend
-        // await redis.del(`otp_attempts:${voterId}`); 
-        
+        const userRole = isAdmin ? (user.role || 'ADMIN') : 'VOTER';
+
+        await deleteOTP(normalizedId);
+        await resetOTPAttempts(normalizedId);
+
         const otp = generateOTP();
-        await setOTP(voterId, otp, 300);
-        await sendOTPEmail(user.email, voterId, otp, 'VOTER');
-        await logAction('OTP_SENT', voterId, 'VOTER', { success: true, metadata: { type: 'resend' } });
+        await setOTP(normalizedId, otp, 300);
+        await sendOTPEmail(user.email, normalizedId, otp, userRole);
+        await logAction('OTP_SENT', normalizedId, userRole, { success: true, metadata: { type: 'resend' } });
 
         return res.status(200).json({ success: true, message: 'OTP resent' });
     } catch (err) {

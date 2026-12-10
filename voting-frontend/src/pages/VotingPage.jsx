@@ -16,30 +16,38 @@ export default function VotingPage() {
   const [showModal, setShowModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const { voterId } = useAuth();
+  const { voterId, logout } = useAuth();
   const navigate = useNavigate();
 
   useEffect(() => {
-    // Fetch voter profile & booth info
-    api.get('/auth/me')
-      .then(res => {
-        if (res.data?.voter) {
-          setVoterProfile(res.data.voter);
+    let active = true;
+    // Fetch voter profile & booth info first to ensure voter has not already voted
+    Promise.all([
+      api.get('/auth/me'),
+      api.get('/candidates')
+    ])
+      .then(([profileRes, candidatesRes]) => {
+        if (!active) return;
+        const voter = profileRes.data?.voter;
+        if (voter?.hasVoted) {
+          logout();
+          navigate('/login', { replace: true });
+          return;
         }
-      })
-      .catch(err => console.log('Profile fetch error:', err));
-
-    // Fetch candidates for assigned booth
-    api.get('/candidates')
-      .then(r => {
-        const data = r.data?.candidates || [];
-        setCandidates(data);
+        if (voter) {
+          setVoterProfile(voter);
+        }
+        setCandidates(candidatesRes.data?.candidates || []);
+        setLoading(false);
       })
       .catch(() => {
+        if (!active) return;
         toast.error('Failed to load candidates');
-      })
-      .finally(() => setLoading(false));
-  }, []);
+        setLoading(false);
+      });
+
+    return () => { active = false; };
+  }, [logout, navigate]);
 
   const selectedCandidate = candidates.find(c => c.id === selectedId || c.candidateId === selectedId);
 
@@ -52,12 +60,20 @@ export default function VotingPage() {
     setSubmitting(true);
     try {
       const res = await api.post('/vote', { candidateId: selectedId });
-      navigate('/confirmation', { state: { txHash: res.data.txHash || res.data.transactionHash || 'N/A', voterProfile } });
+      navigate('/confirmation', {
+        replace: true,
+        state: {
+          txHash: res.data.txHash || res.data.transactionHash || 'N/A',
+          voterProfile: voterProfile ? { ...voterProfile, hasVoted: true } : { hasVoted: true }
+        }
+      });
     } catch (err) {
       const status = err.response?.status;
       const msg = err.response?.data?.message || '';
       if (status === 403 && msg.toLowerCase().includes('already')) {
-        navigate('/confirmation', { state: { txHash: 'ALREADY_VOTED', voterProfile } });
+        toast.error('You have already voted. Redirecting to login…');
+        logout();
+        navigate('/login', { replace: true });
       } else if (status === 403 && msg.toLowerCase().includes('booth')) {
         toast.error('You are not assigned to this booth');
         setShowModal(false);

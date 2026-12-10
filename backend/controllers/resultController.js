@@ -38,12 +38,14 @@ const getResults = async (req, res) => {
         });
 
         // 4. Map candidate details and calculate vote counts
+        // Use the highest verified count across blockchain, persisted candidate tally, and audit logs
+        // so results never drop to 0 if local Ganache restarts without a persistent dbPath.
         const results = allCandidates.map(c => {
             const cId = (c.candidateId || '').toUpperCase();
-            // Use chain vote count if available (>0), otherwise fall back to audit log vote count
-            const voteCount = (chainResultsMap[cId] !== undefined && chainResultsMap[cId] > 0)
-                ? chainResultsMap[cId]
-                : (auditMap[cId] || 0);
+            const chainCount = chainResultsMap[cId] || 0;
+            const persistedCount = c.voteCount || 0;
+            const auditCount = auditMap[cId] || 0;
+            const voteCount = Math.max(chainCount, persistedCount, auditCount);
 
             return {
                 candidateId: c.candidateId,
@@ -64,35 +66,64 @@ const getResults = async (req, res) => {
         }));
 
         // 5. Build detailed booth-level breakdown
-        const boothBreakdownRaw = await AuditLog.aggregate([
-            { $match: { action: 'VOTE_CAST', success: true } },
-            { 
-                $group: { 
-                    _id: { boothId: '$boothId', candidateId: '$candidateId' }, 
-                    votes: { $sum: 1 } 
-                } 
+        const allBooths = await Booth.find().lean();
+        const boothNameMap = {};
+        allBooths.forEach(b => {
+            boothNameMap[b._id.toString()] = `${b.boothId} (${b.location})`;
+        });
+
+        let boothBreakdown = [];
+        allCandidates.forEach(c => {
+            if (c.boothVotes && c.boothVotes.size > 0) {
+                for (const [bId, votes] of c.boothVotes.entries()) {
+                    if (votes > 0) {
+                        boothBreakdown.push({
+                            boothId: boothNameMap[bId] || bId,
+                            candidateId: c.candidateId,
+                            candidateName: c.name,
+                            votes
+                        });
+                    }
+                }
             }
-        ]);
+        });
 
-        const boothBreakdown = await Promise.all(boothBreakdownRaw.map(async (item) => {
-            const candidate = await Candidate.findOne({ 
-                candidateId: item._id.candidateId ? item._id.candidateId.toUpperCase() : '' 
-            });
+        // Fallback to AuditLog aggregation if no boothVotes map entries exist yet
+        if (boothBreakdown.length === 0) {
+            const boothBreakdownRaw = await AuditLog.aggregate([
+                { $match: { action: 'VOTE_CAST', success: true } },
+                { 
+                    $group: { 
+                        _id: { boothId: '$boothId', candidateId: '$candidateId' }, 
+                        votes: { $sum: 1 } 
+                    } 
+                }
+            ]);
 
-            // Try to find booth details
-            let boothName = item._id.boothId || 'General Booth';
-            if (item._id.boothId && mongoose.Types.ObjectId.isValid(item._id.boothId)) {
-                const b = await Booth.findById(item._id.boothId);
-                if (b) boothName = `${b.boothId} (${b.location})`;
-            }
+            boothBreakdown = await Promise.all(boothBreakdownRaw.map(async (item) => {
+                const candidate = await Candidate.findOne({ 
+                    candidateId: item._id.candidateId ? item._id.candidateId.toUpperCase() : '' 
+                });
 
-            return {
-                boothId: boothName,
-                candidateId: item._id.candidateId || 'N/A',
-                candidateName: candidate ? candidate.name : (item._id.candidateId || 'Unknown'),
-                votes: item.votes
-            };
-        }));
+                let boothName = item._id.boothId || 'General Booth';
+                if (item._id.boothId && mongoose.Types.ObjectId.isValid(item._id.boothId)) {
+                    boothName = boothNameMap[item._id.boothId.toString()] || boothName;
+                }
+
+                return {
+                    boothId: boothName,
+                    candidateId: item._id.candidateId || 'N/A',
+                    candidateName: candidate ? candidate.name : (item._id.candidateId || 'Unknown'),
+                    votes: item.votes
+                };
+            }));
+        }
+
+        // Sort boothBreakdown by boothId ascending, then votes descending
+        boothBreakdown.sort((a, b) => {
+            const boothCmp = String(a.boothId).localeCompare(String(b.boothId));
+            return boothCmp !== 0 ? boothCmp : b.votes - a.votes;
+        });
 
         const isOpen = await isElectionOpen();
 

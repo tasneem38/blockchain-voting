@@ -27,18 +27,6 @@ export default function OTPVerificationPage() {
     if (otp.length < 6) { toast.error('Enter all 6 digits'); return; }
     setLoading(true);
     try {
-      // MOCK OTP FOR TESTING
-      if (otp === '123456' && process.env.NODE_ENV === 'development') {
-        const isAppAdmin = voterId.startsWith('ADMIN');
-        login('mock-token-' + Date.now(), { 
-          voterId, 
-          role: isAppAdmin ? 'ADMIN' : 'VOTER',
-          name: isAppAdmin ? 'Administrator' : 'Test Voter'
-        });
-        navigate(isAppAdmin ? '/admin' : '/vote');
-        return;
-      }
-
       const res = await api.post('/auth/verify-otp', { voterId, otp });
       const { token, ...userData } = res.data;
       

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Eye, EyeOff, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, ShieldCheck, ShieldAlert, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import api from '../../services/api';
@@ -12,6 +12,7 @@ export default function LoginForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState({});
+  const [alreadyVotedModal, setAlreadyVotedModal] = useState({ open: false, message: '' });
 
   const { setPendingVoterId } = useAuth();
   const navigate = useNavigate();
@@ -31,25 +32,20 @@ export default function LoginForm() {
     setErrors({});
     setLoading(true);
     try {
-      // MOCK LOGIN FOR TESTING (since no backend is present yet)
-      if (voterId.trim() === 'VOTER123' && password === 'password123') {
-        setPendingVoterId(voterId.trim());
-        navigate('/verify-otp');
-        return;
-      }
-      if (voterId.trim() === 'ADMIN' && password === 'admin123') {
-        setPendingVoterId(voterId.trim());
-        navigate('/verify-otp');
-        return;
-      }
-
       await api.post('/auth/login', { voterId: voterId.trim(), password });
       setPendingVoterId(voterId.trim());
       navigate('/verify-otp');
     } catch (err) {
       const status = err.response?.status;
       const serverMsg = err.response?.data?.message;
-      if (status === 401) toast.error(serverMsg || 'Invalid credentials');
+      const alreadyVoted = err.response?.data?.alreadyVoted;
+      if (status === 403 && (alreadyVoted || serverMsg?.toLowerCase().includes('already voted'))) {
+        setAlreadyVotedModal({
+          open: true,
+          message: serverMsg || 'Voter has already voted. Cannot vote again.'
+        });
+      }
+      else if (status === 401) toast.error(serverMsg || 'Invalid credentials');
       else if (status === 423) toast.error(serverMsg || 'Account locked. Try after 30 minutes');
       else if (status === 429) toast.error(serverMsg || 'Too many login attempts. Please wait a moment.');
       else toast.error(serverMsg || 'Login failed. Please try again.');
@@ -160,6 +156,55 @@ export default function LoginForm() {
           SECURED BY BLOCKCHAIN TECHNOLOGY
         </p>
       </div>
+
+      {/* Already Voted Popup Modal */}
+      {alreadyVotedModal.open && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm px-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="already-voted-title"
+        >
+          <div className="relative w-full max-w-md bg-slate-800 border border-amber-500/40 rounded-2xl p-6 shadow-2xl">
+            <button
+              type="button"
+              onClick={() => {
+                setAlreadyVotedModal({ open: false, message: '' });
+                setPassword('');
+              }}
+              className="absolute right-4 top-4 text-slate-400 hover:text-white transition-colors"
+              aria-label="Close popup"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex flex-col items-center text-center">
+              <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center mb-4">
+                <ShieldAlert className="w-8 h-8 text-amber-400" />
+              </div>
+              <h3 id="already-voted-title" className="text-xl font-extrabold text-white mb-2" style={{ fontFamily: 'Syne, sans-serif' }}>
+                Vote Already Cast
+              </h3>
+              <p className="text-amber-300 font-semibold text-sm mb-2">
+                {alreadyVotedModal.message}
+              </p>
+              <p className="text-slate-400 text-xs leading-relaxed mb-6">
+                Our records and blockchain ledger confirm that Voter ID <span className="font-mono text-white font-semibold">{voterId.trim().toUpperCase()}</span> has already submitted a ballot. Duplicate voting is strictly prohibited.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setAlreadyVotedModal({ open: false, message: '' });
+                  setPassword('');
+                }}
+                className="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold py-2.5 rounded-xl transition-colors"
+              >
+                OK, Got It
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

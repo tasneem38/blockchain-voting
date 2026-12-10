@@ -134,12 +134,16 @@ function CandidatesTab({ booths }) {
     e.preventDefault();
     setSubmitting(true);
     try {
-      await api.post('/admin/candidates', form);
+      const payload = { ...form };
+      if (!payload.boothId) delete payload.boothId;
+      await api.post('/admin/candidates', payload);
       toast.success('Candidate added');
       setShowForm(false);
       setForm({ candidateId: '', name: '', party: '', boothId: '' });
       fetchCandidates();
-    } catch { toast.error('Failed to add candidate'); }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to add candidate');
+    }
     finally { setSubmitting(false); }
   };
 
@@ -149,7 +153,9 @@ function CandidatesTab({ booths }) {
       await api.delete(`/admin/candidates/${id}`);
       toast.success('Deleted');
       fetchCandidates();
-    } catch { toast.error('Failed to delete candidate'); }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to delete candidate');
+    }
   };
 
   const inputClass = "w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2.5 text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 placeholder-slate-500 transition-all";
@@ -180,8 +186,8 @@ function CandidatesTab({ booths }) {
           <div>
             <label className="block text-sm font-semibold text-slate-300 mb-1.5">Booth</label>
             <select value={form.boothId} onChange={e => setForm(f => ({ ...f, boothId: e.target.value }))} className={inputClass}>
-              <option value="">Select booth…</option>
-              {booths.map(b => <option key={b.id} value={b.id}>{b.id} — {b.location}</option>)}
+              <option value="">All Booths (Statewide)…</option>
+              {booths.map(b => <option key={b._id || b.id} value={b._id || b.id}>{b.boothId || b.id} — {b.location}</option>)}
             </select>
           </div>
           <div className="sm:col-span-2 flex gap-3 justify-end">
@@ -212,16 +218,16 @@ function CandidatesTab({ booths }) {
             ) : candidates.length === 0 ? (
               <tr><td colSpan={5} className="text-center py-10 text-slate-500">No candidates</td></tr>
             ) : candidates.map((c, i) => (
-              <tr key={c.id || c.candidateId}
+              <tr key={c._id || c.id || c.candidateId}
                 className={`border-b border-slate-700/50 hover:bg-slate-700/30 transition-colors ${i % 2 ? 'bg-slate-800/20' : ''}`}>
                 <td className="px-4 py-3 font-mono text-slate-300">{c.candidateId || c.id}</td>
                 <td className="px-4 py-3 font-semibold text-white">{c.name}</td>
                 <td className="px-4 py-3 text-slate-400">{c.party}</td>
                 <td className="px-4 py-3 text-slate-400 font-mono">
-                  {typeof c.boothId === 'object' ? c.boothId?.boothId : (c.boothId ?? '—')}
+                  {typeof c.boothId === 'object' ? (c.boothId?.boothId || 'Statewide') : (c.boothId ?? 'Statewide')}
                 </td>
                 <td className="px-4 py-3">
-                  <button onClick={() => handleDelete(c.id || c.candidateId)}
+                  <button onClick={() => handleDelete(c._id || c.id || c.candidateId)}
                     className="text-slate-500 hover:text-red-400 transition-colors">
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -346,6 +352,19 @@ function ResultsTab() {
 
   const chartData = results.map(r => ({ name: r.name || r.candidateName, votes: r.votes || r.voteCount || 0 }));
 
+  // Group boothBreakdown into 1 clean row per Booth
+  const groupedBooths = Object.values(
+    boothBreakdown.reduce((acc, row) => {
+      const key = row.boothId || 'General Booth';
+      if (!acc[key]) {
+        acc[key] = { boothId: key, candidates: [], totalVotes: 0 };
+      }
+      acc[key].candidates.push({ name: row.candidateName, votes: row.votes });
+      acc[key].totalVotes += Number(row.votes || 0);
+      return acc;
+    }, {})
+  ).sort((a, b) => a.boothId.localeCompare(b.boothId));
+
   return (
     <div>
       <div className="flex items-center justify-between mb-5">
@@ -371,7 +390,7 @@ function ResultsTab() {
             <ResultsChart data={chartData} />
           </div>
 
-          {boothBreakdown.length > 0 && (
+          {groupedBooths.length > 0 && (
             <div className="bg-slate-800 border border-slate-700 rounded-2xl overflow-hidden">
               <div className="px-5 py-3 border-b border-slate-700">
                 <h3 className="text-sm font-semibold text-slate-400 uppercase tracking-wider">Booth Breakdown</h3>
@@ -380,17 +399,29 @@ function ResultsTab() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="bg-slate-900/30">
-                      {['Booth', 'Candidate', 'Votes'].map(h => (
+                      {['Booth', 'Candidate Votes', 'Total Votes'].map(h => (
                         <th key={h} className="text-left px-4 py-3 text-slate-400 font-semibold">{h}</th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
-                    {boothBreakdown.map((row, i) => (
-                      <tr key={i} className={`border-t border-slate-700/50 ${i % 2 ? 'bg-slate-800/20' : ''}`}>
-                        <td className="px-4 py-3 font-mono text-slate-300">{row.boothId}</td>
-                        <td className="px-4 py-3 text-slate-300">{row.candidateName}</td>
-                        <td className="px-4 py-3 font-mono text-blue-400 font-bold">{row.votes}</td>
+                    {groupedBooths.map((booth, i) => (
+                      <tr key={booth.boothId} className={`border-t border-slate-700/50 ${i % 2 ? 'bg-slate-800/20' : ''}`}>
+                        <td className="px-4 py-3 font-mono text-slate-300 align-middle">{booth.boothId}</td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap gap-2">
+                            {booth.candidates.map((c, idx) => (
+                              <span
+                                key={idx}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/80 border border-slate-700/70 text-xs text-slate-300"
+                              >
+                                <span>{c.name}</span>
+                                <span className="font-mono font-bold text-blue-400">{c.votes}</span>
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 font-mono text-emerald-400 font-bold align-middle">{booth.totalVotes}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -545,12 +576,13 @@ export default function AdminDashboard() {
 
       const res = await api.get(`/admin/overview?${params.toString()}`);
       setMetrics(res.data || {});
-    } catch { 
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to load overview metrics');
       setMetrics({
-        totalVoters: 1250,
-        votesCast: 842,
-        boothsActive: 12,
-        turnout: 67.4
+        totalVoters: 0,
+        votesCast: 0,
+        boothsActive: 0,
+        turnout: 0
       });
     }
     finally { setMetricsLoading(false); }

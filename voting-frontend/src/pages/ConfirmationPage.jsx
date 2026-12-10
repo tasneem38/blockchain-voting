@@ -31,9 +31,22 @@ export default function ConfirmationPage() {
   }, [voterProfile]);
 
   useEffect(() => {
+    // Push a history guard so pressing Browser Back from the receipt page logs out and redirects to /login
+    window.history.pushState({ fromReceipt: true }, '', window.location.href);
+
+    const handlePopState = () => {
+      logout();
+      navigate('/login', { replace: true });
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [logout, navigate]);
+
+  useEffect(() => {
     if (countdown <= 0) {
       logout();
-      navigate('/login');
+      navigate('/login', { replace: true });
       return;
     }
     const id = setTimeout(() => setCountdown(c => c - 1), 1000);
@@ -235,7 +248,7 @@ export default function ConfirmationPage() {
                 Session auto-close: <strong className="text-amber-400">{countdown}s</strong>
               </span>
               <button
-                onClick={() => { logout(); navigate('/login'); }}
+                onClick={() => { logout(); navigate('/login', { replace: true }); }}
                 className="text-slate-400 hover:text-white underline underline-offset-2 transition-colors"
               >
                 Logout Now

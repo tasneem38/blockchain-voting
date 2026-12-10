@@ -123,6 +123,19 @@ const getOTPAttempts = async (voterId) => {
     }
 };
 
+const resetOTPAttempts = async (voterId) => {
+    const key = `otp_attempts:${voterId}`;
+    if (useMemoryFallback || !redis) {
+        inMemoryStore.delete(key);
+        return;
+    }
+    try {
+        await redis.del(key);
+    } catch (e) {
+        inMemoryStore.delete(key);
+    }
+};
+
 /**
  * Blacklist token (JTI) on logout
  */
@@ -165,6 +178,7 @@ module.exports = {
     deleteOTP,
     incrementOTPAttempts,
     getOTPAttempts,
+    resetOTPAttempts,
     blacklistToken,
     isTokenBlacklisted
 };

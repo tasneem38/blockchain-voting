@@ -1,6 +1,7 @@
 const { validationResult } = require('express-validator');
 const User = require('../../models/User');
 const Booth = require('../../models/Booth');
+const { isElectionOpen } = require('../../utils/blockchainService');
 const { logAction } = require('../../middleware/auditLogger');
 
 /**
@@ -90,6 +91,11 @@ const createVoter = async (req, res) => {
  */
 const deleteVoter = async (req, res) => {
     try {
+        const isOpen = await isElectionOpen();
+        if (isOpen) {
+            return res.status(400).json({ success: false, message: 'Cannot delete voter while election is open' });
+        }
+
         const voter = await User.findById(req.params.id);
         if (!voter) return res.status(404).json({ success: false, message: 'Voter not found' });
 
@@ -114,23 +120,22 @@ const deleteVoter = async (req, res) => {
 };
 
 /**
- * Reset a voter's status (for testing or emergency use)
+ * Unlock a locked voter account (never resets hasVoted or txHash)
  */
 const resetVoter = async (req, res) => {
     try {
         const voter = await User.findById(req.params.id);
         if (!voter) return res.status(404).json({ success: false, message: 'Voter not found' });
 
-        voter.hasVoted = false;
-        voter.txHash = null;
         voter.loginAttempts = 0;
         voter.isLocked = false;
         voter.lockedUntil = null;
+        voter.votingInProgress = false;
         await voter.save();
 
-        return res.status(200).json({ success: true, message: 'Voter status reset' });
+        return res.status(200).json({ success: true, message: 'Voter account unlocked' });
     } catch (err) {
-        return res.status(500).json({ success: false, message: 'Reset failed' });
+        return res.status(500).json({ success: false, message: 'Unlock failed' });
     }
 };
 

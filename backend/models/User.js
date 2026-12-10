@@ -47,6 +47,10 @@ const userSchema = new mongoose.Schema({
         type: Boolean,
         default: false,
     },
+    votingInProgress: {
+        type: Boolean,
+        default: false,
+    },
     isLocked: {
         type: Boolean,
         default: false,

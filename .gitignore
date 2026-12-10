@@ -6,7 +6,7 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
-
+PROJECT_WRITEUP.md
 # ============================
 # Environment Variables
 # ============================
@@ -75,13 +75,8 @@ ENV/
 .coverage
 coverage.xml
 htmlcov/
-blockvote lt review.md 
-BlockVote_Methodology_Comparison_and_System_Analysis.md
 # Jupyter
 .ipynb_checkpoints/
-Booth-Based_Blockchain_Voting_System_BlockVote_6Pages.docx
-Booth-Based_Blockchain_Voting_System_BlockVote_v3.docx
-Booth-Based_Blockchain_Voting_System_BlockVote.docx
 # ============================
 # Database
 # ============================
