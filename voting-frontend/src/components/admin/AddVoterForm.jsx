@@ -10,7 +10,7 @@ export default function AddVoterForm({ onClose, onSuccess, booths = [] }) {
     fullName: '',
     epicNumber: '',
     email: '',
-    password: '',
+    aadhaarLast4: '',
     boothId: ''
   });
   const [availableBooths, setAvailableBooths] = useState(booths);
@@ -30,8 +30,11 @@ export default function AddVoterForm({ onClose, onSuccess, booths = [] }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.voterId || !form.fullName || !form.email || !form.password || !form.boothId) {
+    if (!form.voterId || !form.fullName || !form.email || !form.aadhaarLast4 || !form.boothId) {
       toast.error('Please fill all required fields'); return;
+    }
+    if (!/^\d{4}$/.test(form.aadhaarLast4.trim())) {
+      toast.error('Last 4 digits of Aadhaar must be exactly 4 digits'); return;
     }
     setLoading(true);
     try {
@@ -64,18 +67,20 @@ export default function AddVoterForm({ onClose, onSuccess, booths = [] }) {
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           {[
-            { label: 'Voter ID *',               key: 'voterId',    type: 'text',     placeholder: 'VOTER-016' },
-            { label: 'Full Name *',              key: 'fullName',   type: 'text',     placeholder: 'Aarav Sharma' },
-            { label: 'EPIC Number (Optional)',   key: 'epicNumber', type: 'text',     placeholder: 'KA/01/172/100016' },
-            { label: 'Email *',                  key: 'email',      type: 'email',    placeholder: 'voter@example.com' },
-            { label: 'Password *',               key: 'password',   type: 'password', placeholder: '••••••••' },
-          ].map(({ label, key, type, placeholder }) => (
+            { label: 'Voter ID *',                 key: 'voterId',      type: 'text',  placeholder: 'VOTER-016' },
+            { label: 'Full Name *',                key: 'fullName',     type: 'text',  placeholder: 'Aarav Sharma' },
+            { label: 'EPIC Number (Optional)',     key: 'epicNumber',   type: 'text',  placeholder: 'KA/01/172/100016' },
+            { label: 'Email *',                    key: 'email',        type: 'email', placeholder: 'voter@example.com' },
+            { label: 'Aadhaar Last 4 Digits *',    key: 'aadhaarLast4', type: 'text',  placeholder: '3941', maxLength: 4 },
+          ].map(({ label, key, type, placeholder, maxLength }) => (
             <div key={key}>
               <label className="block text-sm font-semibold text-slate-300 mb-1.5">{label}</label>
               <input
                 type={type}
+                maxLength={maxLength}
+                inputMode={key === 'aadhaarLast4' ? 'numeric' : undefined}
                 value={form[key]}
-                onChange={e => set(key, e.target.value)}
+                onChange={e => set(key, key === 'aadhaarLast4' ? e.target.value.replace(/\D/g, '').slice(0, 4) : e.target.value)}
                 placeholder={placeholder}
                 className={inputClass}
               />

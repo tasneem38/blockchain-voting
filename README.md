@@ -46,27 +46,27 @@
 ## Features
 
 ### For Voters
-- 🔐 **Two-Factor Authentication** — ID + password, then a time-limited OTP to email
-- 🗳️ **Booth-restricted voting** — voters only see candidates for their assigned polling booth
-- ✅ **Vote confirmation** — transaction hash receipt after successful vote
-- 🔒 **Double-vote prevention** — enforced at both database and blockchain levels
+- 🔐 **Passwordless Aadhaar + 2FA Login** — Voter ID + Last 4 Digits of Aadhaar (UIDAI sandbox style), followed by a 5-minute 6-digit OTP
+- 🗳️ **Statewide Ballot & Booth Verification** — voters authenticate against their assigned Karnataka polling booth
+- ✅ **Verifiable Digital Receipt** — on-screen scannable QR code, blockchain transaction hash (`txHash`), print support, and automated PDF receipt email
+- 🔒 **Multi-Layer Double-Vote Prevention** — instant *"Vote Already Cast"* popup at login, atomic concurrency locking, back-button guard, and smart-contract enforcement
 
 ### For Admins
 - 📊 **Live Overview Dashboard** — real-time voter count, votes cast, and turnout percentage
-- 👥 **Voter Management** — add, search, and delete voters
-- 🏛️ **Candidate Management** — add and remove candidates per booth
+- 👥 **Voter Management** — add, search, unlock locked accounts, and delete unvoted voters (roll edits automatically blocked while election is open)
+- 🏛️ **Candidate Management** — add and remove candidates per booth or statewide
 - 🏢 **Booth Management** — create booths and toggle their active/inactive status
-- 📈 **Live Election Results** — bar chart with per-candidate vote counts
+- 📈 **Persistent Election Results** — real-time bar chart and grouped 1-row-per-booth breakdown that persists across restarts
 - 🔄 **Election Control** — open and close the election with one click
-- 📋 **Full Audit Log** — every action (login, vote, admin change) is permanently recorded
+- 📋 **Full Audit Log** — every action (login, anonymized vote, lockout, admin change) is permanently recorded
 - 📡 **Real-time Updates** — results and stats update live via WebSockets (Socket.io)
 
 ### System-level
-- 🛡️ **Rate limiting** on all API endpoints
-- 🔑 **JWT token blacklisting** on logout (via Redis)
+- 🛡️ **Rate limiting** on all API endpoints (`login`, `verify-otp`, `resend-otp`, `/api`)
+- 🔑 **JWT token blacklisting** on logout (via Redis with in-memory fallback)
 - 🔏 **Helmet** secure HTTP headers
-- ⛓️ **Blockchain mode** — switch between Mock (default) and live Ethereum
-- 📧 **Email OTP** via Gmail SMTP with App Password support
+- ⛓️ **Blockchain mode** — switch between Mock (default) and live Ethereum / Ganache (`VotingSystem.sol`)
+- 📧 **Email OTP & PDF Receipts** via Gmail SMTP (`nodemailer`, `pdfkit`, `qrcode`)
 
 ---
 
@@ -139,30 +139,33 @@ voting 2.0/
 │   ├── routes/               # Express route definitions
 │   │   └── admin/            # Admin-only routes
 │   ├── scripts/
-│   │   └── seed.js           # Demo data seeder
-│   ├── utils/                # Helpers: JWT, OTP, email, blockchain
-│   ├── .env                  # Environment variables (DO NOT commit)
-│   ├── server.js             # Application entry point
-│   └── README.md             # Backend-specific documentation
+│   │   ├── seed.js               # Demo data seeder (10 initial voters, 4 booths, 4 candidates)
+│   │   └── addRandomVoters.js    # Adds 5 extra voters assigned to random booths
+│   ├── utils/                    # Helpers: JWT, OTP, email + PDF receipts, blockchain
+│   ├── .env                      # Environment variables (DO NOT commit)
+│   ├── server.js                 # Application entry point
+│   └── README.md                 # Backend-specific documentation
 │
-└── voting-frontend/          # React + Vite frontend
-    ├── src/
-    │   ├── components/       # Reusable UI components
-    │   │   ├── admin/        # Admin dashboard components
-    │   │   ├── otp/          # OTP input components
-    │   │   ├── shared/       # Shared components (routes, spinners, etc.)
-    │   │   └── voting/       # Candidate card, voting UI
-    │   ├── context/          # React Context (Auth, Socket)
-    │   ├── hooks/            # Custom React hooks
-    │   ├── pages/            # Top-level page components
-    │   │   ├── LoginPage.jsx
-    │   │   ├── OTPVerificationPage.jsx
-    │   │   ├── VotingPage.jsx
-    │   │   ├── ConfirmationPage.jsx
-    │   │   └── AdminDashboard.jsx
-    │   ├── services/         # API client (axios wrapper)
-    │   └── utils/            # Formatting helpers
-    └── .env                  # Frontend environment variables
+├── voting-frontend/              # React + Vite frontend
+│   ├── src/
+│   │   ├── components/           # Reusable UI components
+│   │   │   ├── admin/            # Admin dashboard components
+│   │   │   ├── login/            # Dual-tab Voter (Aadhaar) & Admin login form
+│   │   │   ├── otp/              # OTP input components
+│   │   │   ├── shared/           # Shared components (routes, spinners, etc.)
+│   │   │   └── voting/           # Candidate card, voting UI
+│   │   ├── context/              # React Context (Auth, Socket)
+│   │   ├── hooks/                # Custom React hooks
+│   │   ├── pages/                # Top-level page components
+│   │   │   ├── LoginPage.jsx
+│   │   │   ├── OTPVerificationPage.jsx
+│   │   │   ├── VotingPage.jsx
+│   │   │   ├── ConfirmationPage.jsx
+│   │   │   └── AdminDashboard.jsx
+│   │   ├── services/             # API client (axios wrapper)
+│   │   └── utils/                # Formatting helpers
+│   └── .env                      # Frontend environment variables
+└── DEMO_VOTER_CREDENTIALS.md     # Quick voter ID + Aadhaar Last-4 demo cheat sheet
 ```
 
 ---
@@ -203,6 +206,8 @@ EMAIL_PORT=587
 EMAIL_USER=your_email@gmail.com
 EMAIL_PASS=your_gmail_app_password
 EMAIL_FROM="Voting System <your_email@gmail.com>"
+# Optional: override receipt delivery address for testing
+RECEIPT_OVERRIDE_EMAIL=your_demo_inbox@gmail.com
 
 FRONTEND_URL=http://localhost:5173
 
@@ -210,6 +215,7 @@ FRONTEND_URL=http://localhost:5173
 BLOCKCHAIN_RPC_URL=http://127.0.0.1:8545
 CONTRACT_ADDRESS=0x0000000000000000000000000000000000000000
 ADMIN_PRIVATE_KEY=0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+VOTE_SALT=your_random_salt_here
 ```
 
 Seed the database with demo data:
@@ -230,7 +236,7 @@ npm install
 The frontend's `.env` file should already contain:
 
 ```env
-VITE_API_URL=http://localhost:5000/api
+VITE_API_BASE_URL=http://localhost:5000/api
 ```
 
 ---
@@ -265,20 +271,22 @@ Then open your browser at **http://localhost:5173**
 | **Super Admin** | `ADMIN-001` | `Admin@1234` | Statewide Karnataka Overview & Election Control |
 | **Polling Officer** | `OFFICER-BTM` | `Officer@1234` | Booth 1 (St. John Auditorium) Assistant Portal |
 
-### Registered Voter Logins (10 Demo Voters across Karnataka)
-| Voter ID | Voter Name | EPIC Number | Constituency | Polling Station / Booth | Password |
+### Registered Voter Logins (Passwordless: Voter ID + Aadhaar Last 4)
+| Voter ID | Voter Name | EPIC Number | Constituency | Polling Station / Booth | Aadhaar Last 4 |
 |---|---|---|---|---|---|
-| `VOTER-001` | Ramesh Kumar | `KA/01/172/100001` | BTM Layout (AC-172) | St. John Auditorium, Koramangala | `Test@1234` |
-| `VOTER-002` | Ananya Hegde | `KA/01/172/100002` | BTM Layout (AC-172) | St. John Auditorium, Koramangala | `Test@1234` |
-| `VOTER-003` | Syed Mustafa | `KA/01/172/100003` | BTM Layout (AC-172) | St. John Auditorium, Koramangala | `Test@1234` |
-| `VOTER-004` | Deepak Gowda | `KA/01/172/100004` | BTM Layout (AC-172) | Govt Primary School, Madiwala | `Test@1234` |
-| `VOTER-005` | Sunita Rao | `KA/01/172/100005` | BTM Layout (AC-172) | Govt Primary School, Madiwala | `Test@1234` |
-| `VOTER-006` | Vijay Prasad | `KA/01/173/100006` | Jayanagar (AC-173) | National College, Jayanagar 7th Block | `Test@1234` |
-| `VOTER-007` | Meenakshi Sundaram | `KA/01/173/100007` | Jayanagar (AC-173) | National College, Jayanagar 7th Block | `Test@1234` |
-| `VOTER-008` | Rahul Dravid | `KA/01/173/100008` | Jayanagar (AC-173) | National College, Jayanagar 7th Block | `Test@1234` |
-| `VOTER-009` | Kavya Rao | `KA/01/174/100009` | C.V. Raman Nagar (AC-174) | HAL Public School, Indiranagar | `Test@1234` |
-| `VOTER-010` | Mohammed Zameer | `KA/01/174/100010` | C.V. Raman Nagar (AC-174) | HAL Public School, Indiranagar | `Test@1234` |
+| `VOTER-001` | Ramesh Kumar | `KA/01/172/100001` | BTM Layout (AC-172) | St. John Auditorium, Koramangala | `4829` |
+| `VOTER-002` | Ananya Hegde | `KA/01/172/100002` | BTM Layout (AC-172) | St. John Auditorium, Koramangala | `8192` |
+| `VOTER-003` | Syed Mustafa | `KA/01/172/100003` | BTM Layout (AC-172) | St. John Auditorium, Koramangala | `1029` |
+| `VOTER-004` | Deepak Gowda | `KA/01/172/100004` | BTM Layout (AC-172) | Govt Primary School, Madiwala | `5931` |
+| `VOTER-005` | Sunita Rao | `KA/01/172/100005` | BTM Layout (AC-172) | Govt Primary School, Madiwala | `7724` |
+| `VOTER-006` | Vijay Prasad | `KA/01/173/100006` | Jayanagar (AC-173) | National College, Jayanagar 7th Block | `3941` |
+| `VOTER-007` | Meenakshi Sundaram | `KA/01/173/100007` | Jayanagar (AC-173) | National College, Jayanagar 7th Block | `9012` |
+| `VOTER-008` | Rahul Dravid | `KA/01/173/100008` | Jayanagar (AC-173) | National College, Jayanagar 7th Block | `1984` |
+| `VOTER-009` | Kavya Rao | `KA/01/174/100009` | C.V. Raman Nagar (AC-174) | HAL Public School, Indiranagar | `6120` |
+| `VOTER-010` | Mohammed Zameer | `KA/01/174/100010` | C.V. Raman Nagar (AC-174) | HAL Public School, Indiranagar | `4489` |
 
+> For the full 15-voter cheat sheet (including `VOTER-011`–`VOTER-015` and ready-to-vote vs already-voted status), see **[DEMO_VOTER_CREDENTIALS.md](./DEMO_VOTER_CREDENTIALS.md)**.
+>
 > **About OTPs:** The 6-digit 2FA OTP is **always printed directly to your backend terminal** for fast & easy development access!
 
 ---
@@ -288,26 +296,26 @@ Then open your browser at **http://localhost:5173**
 ### Voter Flow
 
 ```
-1. Go to http://localhost:5173
-2. Enter your Voter ID and Password → click Login
+1. Go to http://localhost:5173 (Voter (Aadhaar) tab is selected by default)
+2. Enter your Voter ID and Last 4 Digits of Aadhaar → click Verify & Send OTP
+   (If you already voted, an immediate "Vote Already Cast" popup blocks re-entry)
 3. Check your backend terminal for the OTP (or your email inbox)
-4. Enter the 6-digit OTP → click Verify
-5. Select your candidate from the list
-6. Click "Cast Vote"
-7. You are redirected to a Confirmation page with your transaction hash
+4. Enter the 6-digit OTP → click Verify OTP
+5. Select your candidate from the ballot and confirm in the modal
+6. View your Confirmation receipt with QR code & txHash (PDF receipt is emailed automatically)
+7. Pressing Browser Back or waiting 60s logs out and redirects safely to /login
 ```
 
 ### Admin Flow
 
 ```
-1. Go to http://localhost:5173
-2. Enter Admin ID: ADMIN-001 and Password: Admin@1234
+1. Go to http://localhost:5173 → switch to the "Admin / Officer" tab
+2. Enter Admin ID: ADMIN-001 and Password: Admin@1234 → click Admin Login
 3. Check the backend terminal for the OTP
 4. Enter the OTP → you are redirected to the Admin Dashboard
-5. Go to "Election Control" → click "Open Election" (voters can now vote)
-6. Use the sidebar to manage Voters, Candidates, Booths
-7. Watch Results update in real time as votes come in
-8. Click "Close Election" when voting is complete
+5. Watch live Overview metrics, per-candidate bar chart, and 1-row-per-booth breakdown
+6. Use "Election Control" to Open / Close the election (adding/deleting voters & candidates is locked while open)
+7. Use "Voters" to unlock locked accounts or manage roll entries before election opens
 ```
 
 ---
@@ -340,8 +348,9 @@ Then open your browser at **http://localhost:5173**
 | **Ganache** | Local Ethereum development blockchain node |
 | **MetaMask** | Browser Web3 wallet for tracking local gas & balances |
 | **Socket.io** | Server-side WebSocket engine for live broadcasts |
-| **Nodemailer** | SMTP email engine for sending 2FA OTP codes |
-| **bcryptjs** | Password hashing algorithm (12 salt rounds) |
+| **Nodemailer** | SMTP email engine for sending 2FA OTP codes & digital vote receipts |
+| **PDFKit + QRCode** | Generates official downloadable/emailed PDF receipts with embedded QR codes |
+| **bcryptjs** | Password hashing algorithm (12 salt rounds) for Administrator accounts |
 | **jsonwebtoken** | Secure JWT authentication token generator & verifier |
 | **helmet** | HTTP header security suite |
 | **express-rate-limit** | Endpoint rate limiting protection |
@@ -425,3 +434,4 @@ See the full reference in [backend/README.md](./backend/README.md#environment-va
 ## Detailed Documentation
 
 - 📖 **[Backend README](./backend/README.md)** — Full API reference, architecture, security features, and troubleshooting guide
+- 🪪 **[Demo Voter Credentials](./DEMO_VOTER_CREDENTIALS.md)** — Quick cheat sheet of all 15 voters (Voter ID + Aadhaar Last 4) and Admin logins

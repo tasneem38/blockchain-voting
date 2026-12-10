@@ -11,8 +11,9 @@ router.get('/me', authMiddleware, getMe);
 router.post('/login',
     loginLimiter,
     [
-        body('voterId').notEmpty().withMessage('Voter ID is required').isLength({ min: 5 }).withMessage('Voter ID too short'),
-        body('password').notEmpty().withMessage('Password is required').isLength({ min: 6 }).withMessage('Password too short')
+        body('voterId').notEmpty().withMessage('Voter / Admin ID is required').isLength({ min: 5 }).withMessage('ID too short'),
+        body('aadhaarLast4').optional().matches(/^\d{4}$/).withMessage('Enter valid last 4 digits of Aadhaar'),
+        body('password').optional().isLength({ min: 6 }).withMessage('Password too short')
     ],
     login
 );

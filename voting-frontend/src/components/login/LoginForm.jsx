@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Eye, EyeOff, ShieldCheck, ShieldAlert, X } from 'lucide-react';
+import { Eye, EyeOff, ShieldCheck, ShieldAlert, X, UserCheck, Lock, Fingerprint } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import api from '../../services/api';
@@ -7,7 +7,9 @@ import { useAuth } from '../../context/AuthContext';
 import LoadingSpinner from '../shared/LoadingSpinner';
 
 export default function LoginForm() {
+  const [loginMode, setLoginMode] = useState('VOTER'); // 'VOTER' | 'ADMIN'
   const [voterId, setVoterId] = useState('');
+  const [aadhaarLast4, setAadhaarLast4] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -17,11 +19,31 @@ export default function LoginForm() {
   const { setPendingVoterId } = useAuth();
   const navigate = useNavigate();
 
+  const switchMode = (mode) => {
+    setLoginMode(mode);
+    setVoterId('');
+    setAadhaarLast4('');
+    setPassword('');
+    setErrors({});
+  };
+
   const validate = () => {
     const errs = {};
-    if (!voterId.trim()) errs.voterId = 'Voter ID is required';
-    else if (voterId.trim().length < 5) errs.voterId = 'Voter ID must be at least 5 characters';
-    if (!password) errs.password = 'Password is required';
+    if (!voterId.trim()) {
+      errs.voterId = loginMode === 'VOTER' ? 'Voter ID is required' : 'Admin ID is required';
+    } else if (voterId.trim().length < 5) {
+      errs.voterId = 'ID must be at least 5 characters';
+    }
+
+    if (loginMode === 'VOTER') {
+      if (!aadhaarLast4.trim()) {
+        errs.aadhaarLast4 = 'Last 4 digits of Aadhaar are required';
+      } else if (!/^\d{4}$/.test(aadhaarLast4.trim())) {
+        errs.aadhaarLast4 = 'Enter exactly 4 numeric digits';
+      }
+    } else {
+      if (!password) errs.password = 'Password is required';
+    }
     return errs;
   };
 
@@ -32,8 +54,13 @@ export default function LoginForm() {
     setErrors({});
     setLoading(true);
     try {
-      await api.post('/auth/login', { voterId: voterId.trim(), password });
-      setPendingVoterId(voterId.trim());
+      const cleanId = voterId.trim().toUpperCase();
+      const payload = loginMode === 'VOTER'
+        ? { voterId: cleanId, aadhaarLast4: aadhaarLast4.trim(), loginType: 'VOTER' }
+        : { voterId: cleanId, password, loginType: 'ADMIN' };
+
+      await api.post('/auth/login', payload);
+      setPendingVoterId(cleanId);
       navigate('/verify-otp');
     } catch (err) {
       const status = err.response?.status;
@@ -45,7 +72,7 @@ export default function LoginForm() {
           message: serverMsg || 'Voter has already voted. Cannot vote again.'
         });
       }
-      else if (status === 401) toast.error(serverMsg || 'Invalid credentials');
+      else if (status === 400 || status === 401) toast.error(serverMsg || 'Invalid credentials');
       else if (status === 423) toast.error(serverMsg || 'Account locked. Try after 30 minutes');
       else if (status === 429) toast.error(serverMsg || 'Too many login attempts. Please wait a moment.');
       else toast.error(serverMsg || 'Login failed. Please try again.');
@@ -82,19 +109,56 @@ export default function LoginForm() {
 
         {/* Card */}
         <div className="bg-slate-800/80 backdrop-blur-sm border border-slate-700/50 rounded-2xl p-8 shadow-2xl">
-          <h2 className="text-lg font-bold text-white mb-6">Sign in to vote</h2>
+          {/* Role Switch Tabs */}
+          <div className="grid grid-cols-2 gap-2 p-1 bg-slate-900/80 rounded-xl border border-slate-700/50 mb-6">
+            <button
+              type="button"
+              onClick={() => switchMode('VOTER')}
+              className={`flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-bold transition-all ${
+                loginMode === 'VOTER'
+                  ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Fingerprint className="w-4 h-4" />
+              Voter (Aadhaar)
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode('ADMIN')}
+              className={`flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-bold transition-all ${
+                loginMode === 'ADMIN'
+                  ? 'bg-amber-500 text-slate-950 shadow-md shadow-amber-500/20'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Lock className="w-4 h-4" />
+              Admin / Officer
+            </button>
+          </div>
+
+          <div className="mb-5">
+            <h2 className="text-lg font-bold text-white">
+              {loginMode === 'VOTER' ? 'Passwordless Voter Verification' : 'Administrator Sign In'}
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              {loginMode === 'VOTER'
+                ? 'Verify with your Voter ID & last 4 Aadhaar digits (UIDAI Sandbox e-KYC)'
+                : 'Sign in with your Election Officer ID and password'}
+            </p>
+          </div>
 
           <form onSubmit={handleSubmit} noValidate className="space-y-5">
-            {/* Voter ID */}
+            {/* Voter / Admin ID */}
             <div>
               <label className="block text-sm font-semibold text-slate-300 mb-1.5">
-                Voter ID
+                {loginMode === 'VOTER' ? 'Voter ID' : 'Admin / Officer ID'}
               </label>
               <input
                 type="text"
                 value={voterId}
                 onChange={e => setVoterId(e.target.value)}
-                placeholder="Enter your Voter ID"
+                placeholder={loginMode === 'VOTER' ? 'e.g. VOTER-006' : 'e.g. ADMIN-001'}
                 className={`w-full bg-slate-900 border rounded-lg px-4 py-3 text-white placeholder-slate-500 text-sm
                   focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all font-mono
                   ${errors.voterId ? 'border-red-500/60' : 'border-slate-600/50 hover:border-slate-500'}`}
@@ -105,49 +169,87 @@ export default function LoginForm() {
               )}
             </div>
 
-            {/* Password */}
-            <div>
-              <label className="block text-sm font-semibold text-slate-300 mb-1.5">
-                Password
-              </label>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={e => setPassword(e.target.value)}
-                  placeholder="Enter your password"
-                  className={`w-full bg-slate-900 border rounded-lg px-4 py-3 pr-12 text-white placeholder-slate-500 text-sm
-                    focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all
-                    ${errors.password ? 'border-red-500/60' : 'border-slate-600/50 hover:border-slate-500'}`}
-                  autoComplete="current-password"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(v => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
+            {loginMode === 'VOTER' ? (
+              /* Last 4 Digits of Aadhaar */
+              <div>
+                <label className="block text-sm font-semibold text-slate-300 mb-1.5">
+                  Last 4 Digits of Aadhaar
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 font-mono text-sm select-none">
+                    XXXX-XXXX-
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={aadhaarLast4}
+                    onChange={e => setAadhaarLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    placeholder="3941"
+                    className={`w-full bg-slate-900 border rounded-lg pl-28 pr-4 py-3 text-white placeholder-slate-500 text-sm tracking-widest
+                      focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all font-mono
+                      ${errors.aadhaarLast4 ? 'border-red-500/60' : 'border-slate-600/50 hover:border-slate-500'}`}
+                    autoComplete="off"
+                  />
+                </div>
+                {errors.aadhaarLast4 && (
+                  <p className="text-red-400 text-xs mt-1">{errors.aadhaarLast4}</p>
+                )}
               </div>
-              {errors.password && (
-                <p className="text-red-400 text-xs mt-1">{errors.password}</p>
-              )}
-            </div>
+            ) : (
+              /* Admin Password */
+              <div>
+                <label className="block text-sm font-semibold text-slate-300 mb-1.5">
+                  Password
+                </label>
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    className={`w-full bg-slate-900 border rounded-lg px-4 py-3 pr-12 text-white placeholder-slate-500 text-sm
+                      focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all
+                      ${errors.password ? 'border-red-500/60' : 'border-slate-600/50 hover:border-slate-500'}`}
+                    autoComplete="current-password"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(v => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                {errors.password && (
+                  <p className="text-red-400 text-xs mt-1">{errors.password}</p>
+                )}
+              </div>
+            )}
 
             {/* Submit */}
             <button
               type="submit"
               disabled={loading}
-              className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-60 disabled:cursor-not-allowed
-                text-white font-bold py-3 rounded-lg transition-all duration-200 flex items-center justify-center gap-2
-                shadow-lg shadow-blue-600/20 hover:shadow-blue-500/30 mt-2"
+              className={`w-full disabled:opacity-60 disabled:cursor-not-allowed
+                font-bold py-3 rounded-lg transition-all duration-200 flex items-center justify-center gap-2
+                shadow-lg mt-2 ${
+                  loginMode === 'VOTER'
+                    ? 'bg-blue-600 hover:bg-blue-500 text-white shadow-blue-600/20 hover:shadow-blue-500/30'
+                    : 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-amber-500/20'
+                }`}
             >
               {loading ? (
                 <>
                   <LoadingSpinner size={18} />
-                  <span>Authenticating…</span>
+                  <span>Verifying…</span>
                 </>
-              ) : 'Login'}
+              ) : loginMode === 'VOTER' ? (
+                <>
+                  <UserCheck className="w-4 h-4" />
+                  <span>Verify & Send OTP</span>
+                </>
+              ) : 'Admin Login'}
             </button>
           </form>
         </div>

@@ -53,7 +53,7 @@ const createVoter = async (req, res) => {
         return res.status(400).json({ success: false, errors: errors.array() });
     }
 
-    const { voterId, password, email, boothId, fullName, epicNumber } = req.body;
+    const { voterId, email, boothId, fullName, epicNumber, aadhaarLast4 } = req.body;
 
     try {
         const isOpen = await isElectionOpen();
@@ -74,10 +74,10 @@ const createVoter = async (req, res) => {
 
         const voter = await User.create({
             voterId: cleanVoterId,
-            password,
             email: email.trim().toLowerCase(),
             fullName: fullName?.trim() || 'Registered Voter',
             epicNumber: epicNumber?.trim().toUpperCase() || `KA/01/${wardDigits}/${cleanVoterId}`,
+            aadhaarLast4: (aadhaarLast4 || '').trim(),
             boothId
         });
 

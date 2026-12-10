@@ -12,8 +12,8 @@ const userSchema = new mongoose.Schema({
     },
     password: {
         type: String,
-        required: [true, 'Password is required'],
-        minlength: [6, 'Password must be at least 6 characters'],
+        required: false,
+        default: null,
     },
     fullName: {
         type: String,
@@ -27,8 +27,9 @@ const userSchema = new mongoose.Schema({
     },
     aadhaarLast4: {
         type: String,
+        required: [true, 'Last 4 digits of Aadhaar are required'],
         trim: true,
-        default: 'XXXX',
+        match: [/^\d{4}$/, 'Aadhaar last 4 must be exactly 4 digits'],
     },
     email: {
         type: String,
@@ -73,9 +74,9 @@ const userSchema = new mongoose.Schema({
     },
 }, { timestamps: true });
 
-// Hash password before saving
+// Hash password before saving (when provided)
 userSchema.pre('save', async function (next) {
-    if (!this.isModified('password')) return next();
+    if (!this.password || !this.isModified('password')) return next();
     const salt = await bcrypt.genSalt(parseInt(process.env.BCRYPT_ROUNDS) || 12);
     this.password = await bcrypt.hash(this.password, salt);
     next();
@@ -83,6 +84,7 @@ userSchema.pre('save', async function (next) {
 
 // Compare password method
 userSchema.methods.comparePassword = async function (candidatePassword) {
+    if (!this.password || !candidatePassword) return false;
     return bcrypt.compare(candidatePassword, this.password);
 };
 

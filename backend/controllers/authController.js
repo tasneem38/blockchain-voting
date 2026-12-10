@@ -8,69 +8,108 @@ const { generateToken } = require('../utils/generateJWT');
 const { logAction } = require('../middleware/auditLogger');
 
 /**
- * Handle Voter Login - Phase 1: Identity & OTP Generation
+ * Handle Login - Phase 1: Passwordless Voter (Voter ID + Aadhaar Last 4) or Admin (ID + Password)
  */
 const login = async (req, res) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
-        return res.status(400).json({ success: false, errors: errors.array() });
+        return res.status(400).json({
+            success: false,
+            message: errors.array()[0]?.msg || 'Validation error',
+            errors: errors.array()
+        });
     }
 
-    const { voterId, password } = req.body;
+    const { voterId, password, aadhaarLast4, loginType } = req.body;
     const normalizedId = (voterId || '').trim().toUpperCase();
 
     try {
-        let user = await User.findOne({ voterId: normalizedId });
+        let user = null;
         let isAdmin = false;
 
-        if (!user) {
+        if (loginType === 'ADMIN') {
             user = await Admin.findOne({ adminId: normalizedId });
             if (!user) {
-                return res.status(401).json({ success: false, message: 'Invalid credentials' });
+                return res.status(401).json({ success: false, message: 'Invalid admin credentials' });
             }
             isAdmin = true;
+        } else if (loginType === 'VOTER') {
+            user = await User.findOne({ voterId: normalizedId });
+            if (!user) {
+                return res.status(401).json({ success: false, message: 'Voter ID not found in electoral roll (UIDAI Error 998)' });
+            }
+        } else {
+            // Auto-detect fallback for direct API calls
+            user = await User.findOne({ voterId: normalizedId });
+            if (!user) {
+                user = await Admin.findOne({ adminId: normalizedId });
+                if (!user) {
+                    return res.status(401).json({ success: false, message: 'Invalid credentials' });
+                }
+                isAdmin = true;
+            }
         }
 
-        if (!isAdmin) {
-            // Check account lockout
+        if (isAdmin) {
+            if (!password) {
+                return res.status(400).json({ success: false, message: 'Password is required for Admin login' });
+            }
+            const isMatch = await user.comparePassword(password);
+            if (!isMatch) {
+                await logAction('LOGIN_FAILED', normalizedId, 'ADMIN', { success: false, ipAddress: req.ip });
+                return res.status(401).json({ success: false, message: 'Invalid admin credentials' });
+            }
+        } else {
+            // Check account lockout (UIDAI-style suspended/locked check)
             if (user.isLocked) {
                 if (user.lockedUntil && user.lockedUntil > Date.now()) {
-                    return res.status(423).json({ 
-                        success: false, 
-                        message: `Account locked until ${user.lockedUntil.toLocaleTimeString()}. Try again later.` 
+                    return res.status(423).json({
+                        success: false,
+                        message: `Account locked until ${user.lockedUntil.toLocaleTimeString()}. Try again later.`
                     });
                 } else {
-                    // Auto-unlock
                     await user.resetLoginAttempts();
                 }
             }
-        }
 
-        const isMatch = await user.comparePassword(password);
-        if (!isMatch) {
-            if (!isAdmin) {
+            const cleanLast4 = (aadhaarLast4 || '').trim();
+            if (!/^\d{4}$/.test(cleanLast4)) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Please enter the last 4 digits of your Aadhaar number (UIDAI Error 998)'
+                });
+            }
+
+            const isAadhaarMatch = cleanLast4 === String(user.aadhaarLast4 || '').trim();
+            if (!isAadhaarMatch) {
                 await user.incrementLoginAttempts();
                 if (user.isLocked) {
                     await logAction('ACCOUNT_LOCKED', normalizedId, 'VOTER', { success: false, ipAddress: req.ip });
-                    return res.status(423).json({ success: false, message: 'Too many failed attempts. Account locked for 30 minutes.' });
+                    return res.status(423).json({
+                        success: false,
+                        message: 'Too many failed Aadhaar verification attempts. Account locked for 30 minutes.'
+                    });
                 }
+                await logAction('LOGIN_FAILED', normalizedId, 'VOTER', { success: false, ipAddress: req.ip });
+                return res.status(401).json({
+                    success: false,
+                    message: 'Voter ID or Aadhaar last 4 digits did not match (UIDAI Error 100)'
+                });
             }
-            await logAction('LOGIN_FAILED', normalizedId, isAdmin ? 'ADMIN' : 'VOTER', { success: false, ipAddress: req.ip });
-            return res.status(401).json({ success: false, message: 'Invalid credentials' });
-        }
 
-        // Prevent already-voted voters from proceeding to OTP phase
-        if (!isAdmin && user.hasVoted) {
-            await logAction('VOTE_REJECTED', normalizedId, 'VOTER', {
-                success: false,
-                ipAddress: req.ip,
-                errorMessage: 'Login blocked: Voter has already voted'
-            });
-            return res.status(403).json({
-                success: false,
-                alreadyVoted: true,
-                message: 'Voter has already voted. Cannot vote again.'
-            });
+            // Prevent already-voted voters from proceeding to OTP phase
+            if (user.hasVoted) {
+                await logAction('VOTE_REJECTED', normalizedId, 'VOTER', {
+                    success: false,
+                    ipAddress: req.ip,
+                    errorMessage: 'Login blocked: Voter has already voted'
+                });
+                return res.status(403).json({
+                    success: false,
+                    alreadyVoted: true,
+                    message: 'Voter has already voted. Cannot vote again.'
+                });
+            }
         }
 
         // Identity verified, generate OTP

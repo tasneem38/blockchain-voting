@@ -12,10 +12,10 @@ router.post('/',
     authMiddleware, 
     adminMiddleware,
     [
-        body('voterId').notEmpty(),
-        body('email').isEmail(),
-        body('password').isLength({ min: 6 }),
-        body('boothId').notEmpty()
+        body('voterId').notEmpty().withMessage('Voter ID is required'),
+        body('email').isEmail().withMessage('Valid email is required'),
+        body('aadhaarLast4').matches(/^\d{4}$/).withMessage('Last 4 digits of Aadhaar must be 4 digits'),
+        body('boothId').notEmpty().withMessage('Booth is required')
     ],
     createVoter
 );
