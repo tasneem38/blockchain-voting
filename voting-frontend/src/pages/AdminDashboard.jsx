@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
   Users, Vote, Building2, BarChart3, LogOut,
-  Plus, Trash2, ToggleLeft, ToggleRight, Printer, RefreshCw
+  Plus, Trash2, ToggleLeft, ToggleRight, Printer, RefreshCw, ShieldAlert, X
 } from 'lucide-react';
 
 import api from '../services/api';
@@ -82,6 +82,8 @@ function VotersTab({ booths }) {
   const [voters, setVoters] = useState([]);
   const [loading, setLoading] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
+  const [checkingElection, setCheckingElection] = useState(false);
+  const [electionOpenModal, setElectionOpenModal] = useState(false);
 
   const fetchVoters = useCallback(async () => {
     setLoading(true);
@@ -94,18 +96,80 @@ function VotersTab({ booths }) {
 
   useEffect(() => { fetchVoters(); }, [fetchVoters]);
 
+  const handleAddVoterClick = async () => {
+    setCheckingElection(true);
+    try {
+      const res = await api.get('/admin/election/status');
+      if (res.data?.isOpen) {
+        setElectionOpenModal(true);
+        return;
+      }
+      setShowAdd(true);
+    } catch {
+      setShowAdd(true);
+    } finally {
+      setCheckingElection(false);
+    }
+  };
+
   return (
     <div>
       <div className="flex items-center justify-between mb-5">
         <h2 className="text-xl font-extrabold text-white" style={{ fontFamily: 'Syne, sans-serif' }}>Voters</h2>
-        <button onClick={() => setShowAdd(true)}
-          className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold px-4 py-2 rounded-xl transition-colors">
-          <Plus className="w-4 h-4" /> Add Voter
+        <button
+          onClick={handleAddVoterClick}
+          disabled={checkingElection}
+          className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-semibold px-4 py-2 rounded-xl transition-colors"
+        >
+          <Plus className="w-4 h-4" /> {checkingElection ? 'Checking…' : 'Add Voter'}
         </button>
       </div>
       <VoterTable voters={voters} loading={loading} onRefresh={fetchVoters} />
       {showAdd && (
         <AddVoterForm onClose={() => setShowAdd(false)} onSuccess={fetchVoters} booths={booths} />
+      )}
+
+      {/* Blocked while election is open popup */}
+      {electionOpenModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm px-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="election-open-voter-title"
+        >
+          <div className="relative w-full max-w-md bg-slate-800 border border-amber-500/40 rounded-2xl p-6 shadow-2xl">
+            <button
+              type="button"
+              onClick={() => setElectionOpenModal(false)}
+              className="absolute right-4 top-4 text-slate-400 hover:text-white transition-colors"
+              aria-label="Close popup"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex flex-col items-center text-center">
+              <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center mb-4">
+                <ShieldAlert className="w-8 h-8 text-amber-400" />
+              </div>
+              <h3 id="election-open-voter-title" className="text-xl font-extrabold text-white mb-2" style={{ fontFamily: 'Syne, sans-serif' }}>
+                Election Is Currently Open
+              </h3>
+              <p className="text-amber-300 font-semibold text-sm mb-2">
+                Cannot add voters while polling is active.
+              </p>
+              <p className="text-slate-400 text-xs leading-relaxed mb-6">
+                To protect electoral roll integrity, new voters cannot be registered while the election is open. Please close the election in <strong className="text-slate-200">Election Control</strong> first.
+              </p>
+              <button
+                type="button"
+                onClick={() => setElectionOpenModal(false)}
+                className="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold py-2.5 rounded-xl transition-colors"
+              >
+                OK, Got It
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

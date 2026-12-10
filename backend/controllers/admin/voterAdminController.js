@@ -53,9 +53,14 @@ const createVoter = async (req, res) => {
         return res.status(400).json({ success: false, errors: errors.array() });
     }
 
-    const { voterId, password, email, boothId } = req.body;
+    const { voterId, password, email, boothId, fullName, epicNumber } = req.body;
 
     try {
+        const isOpen = await isElectionOpen();
+        if (isOpen) {
+            return res.status(400).json({ success: false, message: 'Cannot add voter while election is open' });
+        }
+
         const exists = await User.findOne({ $or: [{ voterId: voterId.toUpperCase() }, { email: email.toLowerCase() }] });
         if (exists) {
             return res.status(409).json({ success: false, message: 'Voter ID or Email already exists' });
@@ -64,10 +69,15 @@ const createVoter = async (req, res) => {
         const booth = await Booth.findById(boothId);
         if (!booth) return res.status(400).json({ success: false, message: 'Invalid Booth ID' });
 
+        const wardDigits = booth.wardNumber ? booth.wardNumber.replace(/\D/g, '') : '172';
+        const cleanVoterId = voterId.trim().toUpperCase();
+
         const voter = await User.create({
-            voterId: voterId.toUpperCase(),
+            voterId: cleanVoterId,
             password,
-            email: email.toLowerCase(),
+            email: email.trim().toLowerCase(),
+            fullName: fullName?.trim() || 'Registered Voter',
+            epicNumber: epicNumber?.trim().toUpperCase() || `KA/01/${wardDigits}/${cleanVoterId}`,
             boothId
         });
 

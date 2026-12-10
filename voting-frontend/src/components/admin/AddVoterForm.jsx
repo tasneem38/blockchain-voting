@@ -1,28 +1,49 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../services/api';
 import LoadingSpinner from '../shared/LoadingSpinner';
 
 export default function AddVoterForm({ onClose, onSuccess, booths = [] }) {
-  const [form, setForm] = useState({ voterId: '', email: '', password: '', boothId: '' });
+  const [form, setForm] = useState({
+    voterId: '',
+    fullName: '',
+    epicNumber: '',
+    email: '',
+    password: '',
+    boothId: ''
+  });
+  const [availableBooths, setAvailableBooths] = useState(booths);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (booths && booths.length > 0) {
+      setAvailableBooths(booths);
+      return;
+    }
+    api.get('/admin/booths')
+      .then(res => setAvailableBooths(res.data?.booths || res.data || []))
+      .catch(() => {});
+  }, [booths]);
 
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.voterId || !form.email || !form.password || !form.boothId) {
-      toast.error('All fields are required'); return;
+    if (!form.voterId || !form.fullName || !form.email || !form.password || !form.boothId) {
+      toast.error('Please fill all required fields'); return;
     }
     setLoading(true);
     try {
-      await api.post('/admin/voters', form);
+      const payload = { ...form };
+      if (!payload.epicNumber.trim()) delete payload.epicNumber;
+      await api.post('/admin/voters', payload);
       toast.success('Voter added successfully');
       onSuccess?.();
       onClose();
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to add voter');
+      const msg = err.response?.data?.message || err.response?.data?.errors?.[0]?.msg;
+      toast.error(msg || 'Failed to add voter');
     } finally {
       setLoading(false);
     }
@@ -43,9 +64,11 @@ export default function AddVoterForm({ onClose, onSuccess, booths = [] }) {
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           {[
-            { label: 'Voter ID', key: 'voterId', type: 'text', placeholder: 'VTR001' },
-            { label: 'Email',    key: 'email',   type: 'email', placeholder: 'voter@example.com' },
-            { label: 'Password', key: 'password', type: 'password', placeholder: '••••••••' },
+            { label: 'Voter ID *',               key: 'voterId',    type: 'text',     placeholder: 'VOTER-016' },
+            { label: 'Full Name *',              key: 'fullName',   type: 'text',     placeholder: 'Aarav Sharma' },
+            { label: 'EPIC Number (Optional)',   key: 'epicNumber', type: 'text',     placeholder: 'KA/01/172/100016' },
+            { label: 'Email *',                  key: 'email',      type: 'email',    placeholder: 'voter@example.com' },
+            { label: 'Password *',               key: 'password',   type: 'password', placeholder: '••••••••' },
           ].map(({ label, key, type, placeholder }) => (
             <div key={key}>
               <label className="block text-sm font-semibold text-slate-300 mb-1.5">{label}</label>
@@ -60,15 +83,17 @@ export default function AddVoterForm({ onClose, onSuccess, booths = [] }) {
           ))}
 
           <div>
-            <label className="block text-sm font-semibold text-slate-300 mb-1.5">Booth</label>
+            <label className="block text-sm font-semibold text-slate-300 mb-1.5">Booth *</label>
             <select
               value={form.boothId}
               onChange={e => set('boothId', e.target.value)}
               className={inputClass}
             >
               <option value="">Select booth…</option>
-              {booths.map(b => (
-                <option key={b.id} value={b.id}>{b.id} — {b.location}</option>
+              {availableBooths.map(b => (
+                <option key={b._id || b.id} value={b._id || b.id}>
+                  {b.boothId || b.id} — {b.location}
+                </option>
               ))}
             </select>
           </div>
